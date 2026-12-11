@@ -489,6 +489,21 @@ package VX_gpu_pkg;
 `endif
 `ifdef TCU_OP
     localparam INST_TCU_MMA_OP = 4'h3;
+    localparam INST_TCU_MMA_STEP = 4'h4;
+    localparam HW_STEPS = 0;
+    localparam SW_STEPS = 1;
+`ifdef STEP_SKIPPING
+    localparam TCU_STEP_MODE = `STEP_SKIPPING;
+`else
+    localparam TCU_STEP_MODE = HW_STEPS;
+`endif
+    localparam TCU_OP_MEM_SMEM = 0;
+    localparam TCU_OP_MEM_RF = 1;
+`ifdef TCU_OP_MEM
+    localparam TCU_OP_MEM_MODE = `TCU_OP_MEM;
+`else
+    localparam TCU_OP_MEM_MODE = TCU_OP_MEM_SMEM;
+`endif
 `endif
     localparam INST_TCU_BITS = 4;
 `endif
@@ -896,7 +911,12 @@ package VX_gpu_pkg;
     localparam LSU_ADDR_WIDTH	    = (`MEM_ADDR_WIDTH - `CLOG2(LSU_WORD_SIZE));
     localparam LSU_MEM_BATCHES      = 1;
     localparam LSU_TAG_ID_BITS      = (`CLOG2(`LSUQ_IN_SIZE) + `CLOG2(LSU_MEM_BATCHES));
+`ifdef TCU_OP
+    localparam TCU_MEM_TAG_BITS     = 4;
+    localparam LSU_TAG_WIDTH        = (UUID_WIDTH + `MAX(LSU_TAG_ID_BITS, TCU_MEM_TAG_BITS));
+`else
     localparam LSU_TAG_WIDTH        = (UUID_WIDTH + LSU_TAG_ID_BITS);
+`endif
     localparam LSU_NUM_REQS	        = `NUM_LSU_BLOCKS * `NUM_LSU_LANES;
     
 `ifdef TCU_OP

@@ -36,10 +36,14 @@ TESTS=sgemm_tcu_op
 BLOCK_M=2
 BLOCK_N=16
 NUM_MULS=32
+TILE_SIZE="${TILE_SIZE:-TILE_32_32}"
+TCU_OP_MEM="${TCU_OP_MEM:-TCU_OP_MEM_SMEM}"
+STEP_SKIPPING="${STEP_SKIPPING:-HW_STEPS}"
 XBAR_QUEUE_DEPTH=2
 PERF_CLASS=2
 DEBUG_LEVEL=1
 LOG_FILE=run.log
+EXACT_LOG=0
 DO_CLEAN=1
 EXTRA_BUILD_CONFIGS=""
 EXTRA_APP_ARGS=()
@@ -63,10 +67,14 @@ Options:
   -M <value>   FEOP BLOCK_M override (default: 2)
   -N <value>   FEOP BLOCK_N override (default: 16)
   -u <value>   FEOP multiplier count (default: 32)
+  -z <value>   OP tile geometry (TILE_32_32 or TILE_16_16)
+  -S <value>   OP step scheduling (HW_STEPS or SW_STEPS)
+  -E <value>   OP memory path (TCU_OP_MEM_SMEM or TCU_OP_MEM_RF)
   -Q <value>   FEOP XBAR_QUEUE_DEPTH override (default: 2)
   -p <value>   blackbox --perf class (default: 2)
   -d <value>   blackbox --debug level (default: 1)
   -l <path>    blackbox log file relative to build/ (default: run.log)
+  -L           Use the exact -l filename for a single test
   -C           Skip make clean
   -h           Show this help
 
@@ -257,7 +265,7 @@ NORMALIZED_ARGS=()
 normalize_long_options "$@"
 set -- "${NORMALIZED_ARGS[@]}"
 
-while getopts ":m:n:k:s:a:b:t:T:i:o:w:M:N:u:Q:p:d:l:Ch" opt; do
+while getopts ":m:n:k:s:a:b:t:T:i:o:w:M:N:u:z:E:S:Q:p:d:l:LCh" opt; do
   case "${opt}" in
     m) M="${OPTARG}" ;;
     n) N="${OPTARG}" ;;
@@ -273,10 +281,14 @@ while getopts ":m:n:k:s:a:b:t:T:i:o:w:M:N:u:Q:p:d:l:Ch" opt; do
     M) BLOCK_M="${OPTARG}" ;;
     N) BLOCK_N="${OPTARG}" ;;
     u) NUM_MULS="${OPTARG}" ;;
+    z) TILE_SIZE="${OPTARG}" ;;
+    S) STEP_SKIPPING="${OPTARG}" ;;
+    E) TCU_OP_MEM="${OPTARG}" ;;
     Q) XBAR_QUEUE_DEPTH="${OPTARG}" ;;
     p) PERF_CLASS="${OPTARG}" ;;
     d) DEBUG_LEVEL="${OPTARG}" ;;
     l) LOG_FILE="${OPTARG}" ;;
+    L) EXACT_LOG=1 ;;
     C) DO_CLEAN=0 ;;
     h)
       usage
@@ -317,8 +329,17 @@ if (( BLOCK_M <= 0 || BLOCK_N <= 0 || NUM_MULS <= 0 || XBAR_QUEUE_DEPTH <= 0 ));
   exit 1
 fi
 
-if (( 32 % BLOCK_M != 0 || 32 % BLOCK_N != 0 )); then
-  echo "BLOCK_M and BLOCK_N must divide the 32x32 FEOP tile dimensions." >&2
+case "${TILE_SIZE}" in
+  TILE_32_32) tile_dim=32 ;;
+  TILE_16_16) tile_dim=16 ;;
+  *)
+    echo "TILE_SIZE must be TILE_32_32 or TILE_16_16." >&2
+    exit 1
+    ;;
+esac
+
+if (( tile_dim % BLOCK_M != 0 || tile_dim % BLOCK_N != 0 )); then
+  echo "BLOCK_M and BLOCK_N must divide the ${tile_dim}x${tile_dim} FEOP tile dimensions." >&2
   exit 1
 fi
 
@@ -334,6 +355,9 @@ fi
 
 BUILD_CONFIGS=(
   "-DTCU_OP"
+  "-DTCU_OP_MEM=${TCU_OP_MEM}"
+  "-DSTEP_SKIPPING=${STEP_SKIPPING}"
+  "-DTILE_SIZE=${TILE_SIZE}"
   "-DNUM_THREADS=${NUM_THREADS}"
   "-DITYPE=${ITYPE}"
   "-DOTYPE=${OTYPE}"
@@ -369,9 +393,42 @@ cd "${BUILD_DIR}"
 
 select_tests
 
+if (( EXACT_LOG && RUN_TCU_OP + RUN_SGEMM_TCU + RUN_SGEMM_TCU_SP != 1 )); then
+  echo "-L requires exactly one test." >&2
+  exit 1
+fi
+
 STATUS=0
 
 if [[ "${RUN_TCU_OP}" -eq 1 ]]; then
+  case "${TCU_OP_MEM}" in
+    TCU_OP_MEM_SMEM) ;;
+    TCU_OP_MEM_RF)
+      if [[ "${TILE_SIZE}" != TILE_16_16 || "${NUM_THREADS}" != 32 ]]; then
+        echo "TCU_OP_MEM_RF requires TILE_SIZE=TILE_16_16 and 32 threads." >&2
+        exit 1
+      fi
+      ;;
+    *)
+      echo "TCU_OP_MEM must be TCU_OP_MEM_SMEM or TCU_OP_MEM_RF." >&2
+      exit 1
+      ;;
+  esac
+
+  case "${STEP_SKIPPING}" in
+    HW_STEPS) ;;
+    SW_STEPS)
+      if [[ "${TCU_OP_MEM}" != TCU_OP_MEM_RF ]]; then
+        echo "SW_STEPS requires TCU_OP_MEM_RF." >&2
+        exit 1
+      fi
+      ;;
+    *)
+      echo "STEP_SKIPPING must be HW_STEPS or SW_STEPS." >&2
+      exit 1
+      ;;
+  esac
+
   APP_BUILD_DIR="tests/regression/sgemm_tcu_op"
 
   if [[ ! -d "${APP_BUILD_DIR}" ]]; then
@@ -416,21 +473,29 @@ if [[ "${RUN_TCU_OP}" -eq 1 ]]; then
 
   if [[ "${TCU_OP_READY}" -eq 1 ]]; then
     if [[ "${DEBUG_LEVEL}" -eq 0 ]]; then
-      CONFIGS="-DNUM_THREADS=${NUM_THREADS} -DEXT_TCU_ENABLE -DTCU_TYPE_DPI -DTCU_OP -DEXT_DXA_ENABLE -DTCU_FEOP_NUM_MULS_OVERRIDE=${NUM_MULS} -DTCU_FEOP_BLOCK_M_OVERRIDE=${BLOCK_M} -DTCU_FEOP_BLOCK_N_OVERRIDE=${BLOCK_N} -DTCU_FEOP_XBAR_QUEUE_DEPTH_OVERRIDE=${XBAR_QUEUE_DEPTH}" \
+      CONFIGS="-DNUM_THREADS=${NUM_THREADS} -DEXT_TCU_ENABLE -DTCU_TYPE_DPI -DTCU_OP -DTCU_OP_MEM=${TCU_OP_MEM} -DSTEP_SKIPPING=${STEP_SKIPPING} -DTILE_SIZE=${TILE_SIZE} -DEXT_DXA_ENABLE -DTCU_FEOP_NUM_MULS_OVERRIDE=${NUM_MULS} -DTCU_FEOP_BLOCK_M_OVERRIDE=${BLOCK_M} -DTCU_FEOP_BLOCK_N_OVERRIDE=${BLOCK_N} -DTCU_FEOP_XBAR_QUEUE_DEPTH_OVERRIDE=${XBAR_QUEUE_DEPTH}" \
       "${BLACKBOX_CMD[@]}" > "${LOG_FILE}" 2>&1 || STATUS=$?
     else
-      CONFIGS="-DNUM_THREADS=${NUM_THREADS} -DEXT_TCU_ENABLE -DTCU_TYPE_DPI -DTCU_OP -DEXT_DXA_ENABLE -DTCU_FEOP_NUM_MULS_OVERRIDE=${NUM_MULS} -DTCU_FEOP_BLOCK_M_OVERRIDE=${BLOCK_M} -DTCU_FEOP_BLOCK_N_OVERRIDE=${BLOCK_N} -DTCU_FEOP_XBAR_QUEUE_DEPTH_OVERRIDE=${XBAR_QUEUE_DEPTH}" \
+      CONFIGS="-DNUM_THREADS=${NUM_THREADS} -DEXT_TCU_ENABLE -DTCU_TYPE_DPI -DTCU_OP -DTCU_OP_MEM=${TCU_OP_MEM} -DSTEP_SKIPPING=${STEP_SKIPPING} -DTILE_SIZE=${TILE_SIZE} -DEXT_DXA_ENABLE -DTCU_FEOP_NUM_MULS_OVERRIDE=${NUM_MULS} -DTCU_FEOP_BLOCK_M_OVERRIDE=${BLOCK_M} -DTCU_FEOP_BLOCK_N_OVERRIDE=${BLOCK_N} -DTCU_FEOP_XBAR_QUEUE_DEPTH_OVERRIDE=${XBAR_QUEUE_DEPTH}" \
       "${BLACKBOX_CMD[@]}" || STATUS=$?
     fi
   fi
 fi
 
 if [[ "${RUN_SGEMM_TCU}" -eq 1 ]]; then
-  run_ip_test "sgemm_tcu" "$(make_suffixed_log "${LOG_FILE}" "_ip")" || STATUS=$?
+  test_log="${LOG_FILE}"
+  if (( ! EXACT_LOG )); then
+    test_log="$(make_suffixed_log "${LOG_FILE}" "_ip")"
+  fi
+  run_ip_test "sgemm_tcu" "${test_log}" || STATUS=$?
 fi
 
 if [[ "${RUN_SGEMM_TCU_SP}" -eq 1 ]]; then
-  run_ip_test "sgemm_tcu_sp" "$(make_suffixed_log "${LOG_FILE}" "_ip_sp")" || STATUS=$?
+  test_log="${LOG_FILE}"
+  if (( ! EXACT_LOG )); then
+    test_log="$(make_suffixed_log "${LOG_FILE}" "_ip_sp")"
+  fi
+  run_ip_test "sgemm_tcu_sp" "${test_log}" || STATUS=$?
 fi
 
 exit "${STATUS:-0}"

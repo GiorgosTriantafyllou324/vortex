@@ -64,17 +64,43 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     for (genvar block_idx = 0; block_idx < BLOCK_SIZE; ++block_idx) begin : g_blocks
     `ifdef TCU_OP
-        VX_tcu_op_core #(
-            .INSTANCE_ID (`SFORMATF(("%s-op_core%0d", INSTANCE_ID, block_idx)))
-        ) tcu_fp (
-            `SCOPE_IO_BIND (block_idx)
-            .clk            (clk),
-            .reset          (reset),
-            .execute_if     (per_block_execute_if[block_idx]),
-            .tcu_lsu_mem_if (tcu_lsu_mem_if),
-            .txbar_bus_if   (per_block_txbar_if[block_idx]),
-            .result_if      (per_block_result_if[block_idx])
-        );
+        `STATIC_ASSERT((TCU_OP_MEM_MODE == TCU_OP_MEM_RF || TCU_OP_MEM_MODE == TCU_OP_MEM_SMEM),
+            ("invalid TCU_OP_MEM"))
+        `STATIC_ASSERT((TCU_STEP_MODE == HW_STEPS
+            || (TCU_STEP_MODE == SW_STEPS && TCU_OP_MEM_MODE == TCU_OP_MEM_RF)),
+            ("SW_STEPS requires TCU_OP_MEM_RF"))
+        if (TCU_OP_MEM_MODE == TCU_OP_MEM_RF) begin : g_rf
+            VX_tcu_op_rf #(
+                .INSTANCE_ID (`SFORMATF(("%s-op_rf%0d", INSTANCE_ID, block_idx)))
+            ) tcu_rf (
+                `SCOPE_IO_BIND (block_idx)
+                .clk(clk),
+                .reset(reset),
+                .execute_if(per_block_execute_if[block_idx]),
+                .result_if(per_block_result_if[block_idx])
+            );
+
+            assign tcu_lsu_mem_if.req_valid = 1'b0;
+            assign tcu_lsu_mem_if.req_data = '0;
+            assign tcu_lsu_mem_if.rsp_ready = 1'b1;
+            assign per_block_txbar_if[block_idx].valid = 1'b0;
+            assign per_block_txbar_if[block_idx].data = '0;
+        end else begin : g_smem
+            VX_tcu_op_core #(
+                .INSTANCE_ID (`SFORMATF(("%s-op_core%0d", INSTANCE_ID, block_idx)))
+            ) tcu_fp (
+                `SCOPE_IO_BIND (block_idx)
+                .clk            (clk),
+                .reset          (reset),
+                .execute_if     (per_block_execute_if[block_idx]),
+                .tcu_lsu_mem_if (tcu_lsu_mem_if),
+                .txbar_bus_if   (per_block_txbar_if[block_idx]),
+                .sw_step_valid  (1'b0),
+                .sw_step_cmd    ('0),
+                `UNUSED_PIN(sw_step_ready),
+                .result_if      (per_block_result_if[block_idx])
+            );
+        end
     `else
         VX_tcu_core #(
             .INSTANCE_ID (`SFORMATF(("%s-fused%0d", INSTANCE_ID, block_idx)))

@@ -1,6 +1,6 @@
 //------------------------------------------------------------------------------
 // FEOP accumulator: holds the accumulator fragment of each FEOP
-// - Read:  per-element address (0..M*N*TCU_FEOP_STEPS-1)
+// - Read:  block index within the accumulator tile
 // - Write: per-element address + data + accumulate flag
 //------------------------------------------------------------------------------
 `include "VX_define.vh"
@@ -23,7 +23,7 @@ module VX_tcu_feop_accu import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // ---- READ PORT: per-element addressing ----
     input  wire                                  read_en,
     input  wire [BLOCK_M-1:0]                    read_row_valid,
-    input  wire [$clog2(TCU_FEOP_STEPS)-1:0]     read_block_idx,
+    input  wire [$clog2((TCU_TC_M_OP / BLOCK_M) * (TCU_TC_N_OP / BLOCK_N))-1:0] read_block_idx,
     output wire [BLOCK_M*BLOCK_N-1:0][`XLEN-1:0] read_data,
 
     // ---- WRITE PORT: per-element addressing ----
@@ -44,11 +44,13 @@ initial begin
 end
 
     `STATIC_ASSERT((BLOCK_M * BLOCK_N) == NUM_MULS, ("BLOCK_M * BLOCK_N must equal NUM_MULS"));
+    `STATIC_ASSERT(NUM_MULS <= 64, ("FEOP accumulator supports at most 64 MULs"));
 
     localparam LG_BLOCK_M  = $clog2(BLOCK_M);
     localparam LG_BLOCK_N  = $clog2(BLOCK_N);
     localparam int BANKS   = NUM_MULS;
-    localparam int SLOTS   = TCU_FEOP_STEPS;
+    localparam int SLOTS   = (TCU_TC_M_OP / BLOCK_M) * (TCU_TC_N_OP / BLOCK_N);
+    localparam LG_N_STEPS  = $clog2(TCU_TC_N_OP / BLOCK_N);
     localparam int BANK_AW = $clog2(SLOTS);
     localparam int BANK_BW = $clog2(BANKS);
     localparam [`XLEN-1:0] ACCU_INIT_VALUE = `XLEN'(32'hf0ffffff); // Junk values to detect uninitialized reads
@@ -63,7 +65,7 @@ end
         wire [$clog2(TCU_TC_M_OP)-1:0] write_row  = write_addr_row[i >> LG_BLOCK_N];
         wire [$clog2(TCU_TC_N_OP)-1:0] write_col  = write_addr_col[i & (BLOCK_N-1)];
 
-        assign write_block[i] = BANK_AW'(((32'(write_row) >> LG_BLOCK_M) << LG_TCU_FEOP_N_STEPS) + (32'(write_col) >> LG_BLOCK_N));
+        assign write_block[i] = BANK_AW'(((32'(write_row) >> LG_BLOCK_M) << LG_N_STEPS) + (32'(write_col) >> LG_BLOCK_N));
         assign write_bank[i]  = BANK_BW'(((32'(write_row) & (BLOCK_M-1)) << LG_BLOCK_N) + (32'(write_col) & (BLOCK_N-1)));
     end
 
@@ -194,7 +196,7 @@ end
     end
 
     generate
-        if (XBAR_INPUTS <= 32) begin : g_xbar
+        if (XBAR_INPUTS <= 64) begin : g_xbar
             VX_stream_xbar #(
                 .NUM_INPUTS    (XBAR_INPUTS),
                 .NUM_OUTPUTS   (XBAR_OUTPUTS),

@@ -79,8 +79,14 @@ package VX_tcu_pkg;
                                               (TCU_TC_K * TCU_TC_N) / 32 /*TCU_TILE_N*/));
     localparam TCU_EXPANSION_RATIO = TCU_TC_K / TCU_TC_K_OP;
     
-    localparam TCU_TC_M_OP = 32;
-    localparam TCU_TC_N_OP = 32;
+    localparam TILE_32_32 = 32;
+    localparam TILE_16_16 = 16;
+`ifdef TILE_SIZE
+    localparam TCU_TC_M_OP = `TILE_SIZE;
+`else
+    localparam TCU_TC_M_OP = TILE_32_32;
+`endif
+    localparam TCU_TC_N_OP = TCU_TC_M_OP;
     localparam LG_TCU_TC_M_OP = $clog2(TCU_TC_M_OP);
     localparam LG_TCU_TC_N_OP = $clog2(TCU_TC_N_OP);
                                    
@@ -314,6 +320,9 @@ package VX_tcu_pkg;
             end
         `endif
         `ifdef TCU_OP
+            INST_TCU_MMA_STEP: begin
+                `TRACE(level, ("MMA_STEP"))
+            end
             INST_TCU_MMA_OP: begin
                 `TRACE(level, ("MMA_OP."));
                 trace_fmt(level, op_args.tcu.fmt_s);

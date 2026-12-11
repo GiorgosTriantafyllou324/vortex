@@ -1,0 +1,31 @@
+Testbench: sgemm_tcu_op
+Sparsity Mode:2 | MxNxK=32x32x128 | A sparsity=50.293% | B sparsity=48.8525% | It=fp8
+Flags: TCU_OP, TCU_TYPE_DPI
+Threads: 32, Warps: 2
+perf=2
+
+PASS
+Total kernel cycles: 42831
+Total kernel instructions: 544
+Kernel body cycles: 4436
+Kernel body instructions: 363
+MUL active cycles: 2166
+XBAR stalls: 4.75% (108 cycles)
+
+PERF2: core0: lmem: reqs=4224, bank_stalls=0 (utility=100%)
+PERF2: core0: coalescer: misses=1650
+PERF2: core0: icache: reads=544, miss=31 (hit=94%), mshr_st=0 (utility=100%)
+PERF2: core0: dcache: reqs=3603, miss_r=2056 (hit=0%), miss_w=1458 (hit=5%), bank_st=1766 (utility=67%)
+PERF2: memory: reqs=3836 (r=2283, w=1553), lat=174.8 cyc, bank_st=0 (utility=100%)
+PERF2: instrs=544, cycles=42831, IPC=0.013
+
+MEMORY (perf=2):
+core0: lmem: reqs=4224, bank_stalls=0 (utility=100%)
+core0: coalescer: misses=1650
+core0: icache: reads=544, miss=31 (hit=94%), mshr_st=0 (utility=100%)
+core0: dcache: reqs=3603, miss_r=2056 (hit=0%), miss_w=1458 (hit=5%), bank_st=1766 (utility=67%)
+memory: reqs=3836 (r=2283, w=1553), lat=174.8 cyc, bank_st=0 (utility=100%)
+
+TCU cycles (from first TCU issue to last TCU commit): 2559
+MULs active: 2166
+TCU utilization: 9.24%

@@ -144,10 +144,22 @@ module VX_uop_sequencer import
         .uop_count (uop_out_count[UOP_TCU])
     );
 
-`else   
-    assign uop_in_valid[UOP_TCU]  = 1'b0;
-    assign uop_out_data[UOP_TCU]  = '0;
-    assign uop_out_count[UOP_TCU] = '0;
+`else
+    assign uop_in_valid[UOP_TCU] = (TCU_OP_MEM_MODE == TCU_OP_MEM_RF)
+        && (uop_in_data.ex_type == EX_TCU)
+        && (uop_in_data.op_type == INST_TCU_MMA_OP);
+    assign uop_out_count[UOP_TCU] = UOP_CTR_W'(8);
+
+    always_comb begin
+        uop_out_data[UOP_TCU] = uop_in_data;
+        uop_out_data[UOP_TCU].op_args.tcu.step_k = {1'b0, uop_ctr[2:0]};
+        uop_out_data[UOP_TCU].rs1 = make_reg_num(REG_TYPE_F, 5'd10 + 5'(uop_ctr[2:0]));
+        uop_out_data[UOP_TCU].rs2 = make_reg_num(REG_TYPE_F, 5'd24 + 5'(uop_ctr[2:0]));
+        uop_out_data[UOP_TCU].rs3 = make_reg_num(REG_TYPE_F, 5'(uop_ctr[2:0]));
+        uop_out_data[UOP_TCU].rd = uop_out_data[UOP_TCU].rs3;
+        uop_out_data[UOP_TCU].used_rs = '1;
+        uop_out_data[UOP_TCU].wb = 1'b1;
+    end
 `endif
 `endif
 

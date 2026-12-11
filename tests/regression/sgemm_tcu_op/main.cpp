@@ -33,7 +33,7 @@ namespace vt = tensor;
 
 ///////////////////////////////////////////////////////////////////////////////
 
-static void convert_row_to_col_major_4bit(uint8_t *dst, uint32_t width, uint32_t height, const uint8_t *src) {
+[[maybe_unused]] static void convert_row_to_col_major_4bit(uint8_t *dst, uint32_t width, uint32_t height, const uint8_t *src) {
   // Calculate output size and stride
   uint32_t out_bytes = (width * height + 1) / 2;
   memset(dst, 0, out_bytes);
@@ -645,10 +645,10 @@ using cfg = vt::wmma_config_t<NUM_THREADS, vt::ITYPE, vt::OTYPE>;
 using itype_t = typename vt::ITYPE::dtype;
 using otype_t = typename vt::OTYPE::dtype;
 
-static std::vector<itype_t> pack_A_colmajor_tiled32(const std::vector<itype_t>& A,
+[[maybe_unused]] static std::vector<itype_t> pack_A_colmajor_tiled(const std::vector<itype_t>& A,
                                                     uint32_t M,
                                                     uint32_t K,
-                                                    uint32_t tile_M = 32,
+                                                    uint32_t tile_M = kOpTileSize,
                                                     uint32_t tile_K = cfg::tileK) {
   std::vector<itype_t> packed(A.size());
   uint32_t tile_id = 0;
@@ -667,11 +667,11 @@ static std::vector<itype_t> pack_A_colmajor_tiled32(const std::vector<itype_t>& 
   return packed;
 }
 
-static std::vector<itype_t> pack_B_rowmajor_tiled32(const std::vector<itype_t>& B,
+[[maybe_unused]] static std::vector<itype_t> pack_B_rowmajor_tiled(const std::vector<itype_t>& B,
                                                     uint32_t K,
                                                     uint32_t N,
                                                     uint32_t tile_K = cfg::tileK,
-                                                    uint32_t tile_N = 32) {
+                                                    uint32_t tile_N = kOpTileSize) {
   std::vector<itype_t> packed(B.size());
   uint32_t tile_id = 0;
 
@@ -689,7 +689,7 @@ static std::vector<itype_t> pack_B_rowmajor_tiled32(const std::vector<itype_t>& 
   return packed;
 }
 
-static std::vector<itype_t> pack_A_compressed_dense_slots(const std::vector<itype_t>& A,
+[[maybe_unused]] static std::vector<itype_t> pack_A_compressed_dense_slots(const std::vector<itype_t>& A,
                                                          uint32_t M,
                                                          uint32_t K,
                                                          uint32_t tile_M,
@@ -716,7 +716,7 @@ static std::vector<itype_t> pack_A_compressed_dense_slots(const std::vector<ityp
   return packed;
 }
 
-static std::vector<itype_t> pack_B_compressed_dense_slots(const std::vector<itype_t>& B,
+[[maybe_unused]] static std::vector<itype_t> pack_B_compressed_dense_slots(const std::vector<itype_t>& B,
                                                          uint32_t K,
                                                          uint32_t N,
                                                          uint32_t tile_K,
@@ -743,11 +743,11 @@ static std::vector<itype_t> pack_B_compressed_dense_slots(const std::vector<ityp
   return packed;
 }
 
-static std::vector<otype_t> pack_C_blocked_tiled32(const std::vector<otype_t>& C,
+[[maybe_unused]] static std::vector<otype_t> pack_C_blocked_tiled32(const std::vector<otype_t>& C,
                                                    uint32_t M,
                                                    uint32_t N) {
-  constexpr uint32_t TILE_M = 32;
-  constexpr uint32_t TILE_N = 32;
+  constexpr uint32_t TILE_M = kOpTileSize;
+  constexpr uint32_t TILE_N = kOpTileSize;
   constexpr uint32_t BLOCK_M = 2;
   constexpr uint32_t BLOCK_N = 16;
   const uint32_t blk_cols = TILE_N / BLOCK_N;
@@ -779,8 +779,8 @@ static std::vector<otype_t> pack_C_blocked_tiled32(const std::vector<otype_t>& C
 static std::vector<otype_t> unpack_D_tiled32_rowmajor(const std::vector<otype_t>& D_tiled,
                                                       uint32_t M,
                                                       uint32_t N) {
-  constexpr uint32_t TILE_M = 32;
-  constexpr uint32_t TILE_N = 32;
+  constexpr uint32_t TILE_M = kOpTileSize;
+  constexpr uint32_t TILE_N = kOpTileSize;
   const uint32_t elems_per_tile = TILE_M * TILE_N;
   std::vector<otype_t> unpacked(D_tiled.size());
   uint32_t tile_id = 0;
@@ -840,7 +840,7 @@ static uint32_t count_B_tile_nonzeros(const std::vector<itype_t>& B,
   return count;
 }
 
-static bool check_sparse_tile_lmem_fit(const std::vector<itype_t>& A,
+[[maybe_unused]] static bool check_sparse_tile_lmem_fit(const std::vector<itype_t>& A,
                                        const std::vector<itype_t>& B,
                                        uint32_t M,
                                        uint32_t N,
@@ -849,15 +849,14 @@ static bool check_sparse_tile_lmem_fit(const std::vector<itype_t>& A,
                                        bool sparse_a,
                                        uint32_t* max_a_blocks,
                                        uint32_t* max_b_blocks) {
-  constexpr uint32_t tile_M = 32;
-  constexpr uint32_t tile_N = 32;
+  constexpr uint32_t tile_M = kOpTileSize;
+  constexpr uint32_t tile_N = kOpTileSize;
   constexpr uint32_t tile_payload_bytes = 4 * 1024;
   const uint32_t b_bitmap_skew_regs = sparse_a ? 16 : 0;
   const uint32_t b_tile_align_regs = sparse_a ? 16 : 0;
   const uint32_t b_bitmap_skew_bytes = b_bitmap_skew_regs * sizeof(uint32_t);
   const uint32_t b_tile_align_bytes = b_tile_align_regs * sizeof(uint32_t);
-  const uint32_t tile_elems = tile_M * tile_K;
-  const uint32_t bitmap_bytes = div_up_u32(tile_elems, 8);
+  const uint32_t bitmap_bytes = tile_K * kBitmapBitsPerSet / 8;
 
   uint32_t max_a_nonzeros = 0;
   uint32_t max_a_tile_row = 0;
@@ -1123,7 +1122,7 @@ void cleanup() {
   }
 }
 
-static void print_2d_input_matrix(const std::vector<itype_t>& A, int M, int N)
+[[maybe_unused]] static void print_2d_input_matrix(const std::vector<itype_t>& A, int M, int N)
 {
   size_t zeros = std::count(A.begin(), A.end(), 0);
   std::cout << "Actual sparsity: " << (zeros * 100.0 / (M * N)) << "%" << std::endl;
@@ -1196,14 +1195,18 @@ struct bitmap_builder_t {
   }
 };
 
-static std::vector<uint8_t> build_bitmap_A_colmajor_tiled32(const std::vector<itype_t>& A,
-                                                            uint32_t M, uint32_t K) {
+[[maybe_unused]] static std::vector<uint8_t> build_bitmap_A_colmajor_tiled(const std::vector<itype_t>& A,
+                                                          uint32_t M, uint32_t K) {
   bitmap_builder_t builder;
-  builder.data.reserve((M * K + 7) / 8);
+  builder.data.reserve((M / kOpTileSize) * K * (kBitmapBitsPerSet / 8));
 
-  for (uint32_t row_block = 0; row_block < M; row_block += 32) {
+  for (uint32_t row_block = 0; row_block < M; row_block += kOpTileSize) {
     for (uint32_t col = 0; col < K; ++col) {
-      for (uint32_t r = 0; r < 32 && (row_block + r) < M; ++r) {
+      for (uint32_t r = 0; r < kBitmapBitsPerSet; ++r) {
+        if (r >= kOpTileSize) {
+          builder.push(false);
+          continue;
+        }
         uint32_t row = row_block + r;
         uint32_t idx = row * K + col;
         auto val = data_accessor_t<vt::ITYPE>::read(A.data(), idx);
@@ -1214,13 +1217,17 @@ static std::vector<uint8_t> build_bitmap_A_colmajor_tiled32(const std::vector<it
   return builder.data;
 }
 
-static std::vector<uint8_t> build_bitmap_B_rowmajor_tiled32N(const std::vector<itype_t>& B,
-                                                             uint32_t K, uint32_t N) {
+[[maybe_unused]] static std::vector<uint8_t> build_bitmap_B_rowmajor_tiled(const std::vector<itype_t>& B,
+                                                          uint32_t K, uint32_t N) {
   bitmap_builder_t builder;
-  builder.data.reserve((K * N + 7) / 8);
-  for (uint32_t col_block = 0; col_block < N; col_block += 32) {
+  builder.data.reserve((N / kOpTileSize) * K * (kBitmapBitsPerSet / 8));
+  for (uint32_t col_block = 0; col_block < N; col_block += kOpTileSize) {
     for (uint32_t row = 0; row < K; ++row) {
-      for (uint32_t c = 0; c < 32 && (col_block + c) < N; ++c) {
+      for (uint32_t c = 0; c < kBitmapBitsPerSet; ++c) {
+        if (c >= kOpTileSize) {
+          builder.push(false);
+          continue;
+        }
         uint32_t col = col_block + c;
         uint32_t idx = row * N + col;
         auto val = data_accessor_t<vt::ITYPE>::read(B.data(), idx);
@@ -1231,7 +1238,7 @@ static std::vector<uint8_t> build_bitmap_B_rowmajor_tiled32N(const std::vector<i
   return builder.data;
 }
 
-static void trace_bitmap(const char* name, const std::vector<uint8_t>& bitmap) {
+[[maybe_unused]] static void trace_bitmap(const char* name, const std::vector<uint8_t>& bitmap) {
   std::cout << name << " bitmap bytes=" << bitmap.size() << std::endl;
   constexpr size_t kPerLine = 16;
   for (size_t i = 0; i < bitmap.size(); i += kPerLine) {
@@ -1245,6 +1252,42 @@ static void trace_bitmap(const char* name, const std::vector<uint8_t>& bitmap) {
     std::cout << oss.str() << std::endl;
   }
 }
+
+#if defined(TCU_OP) && TCU_OP_MEM == TCU_OP_MEM_RF
+static std::vector<uint32_t> pack_rf_operand(const std::vector<itype_t>& matrix,
+                                             uint32_t extent, uint32_t k,
+                                             uint32_t chunk_k, bool is_a, bool compressed) {
+  std::vector<uint32_t> words((extent / kOpTileSize) * (k / chunk_k) * kRfFragmentWords);
+  const bool has_bitmap = compressed || STEP_SKIPPING == SW_STEPS;
+  size_t fragment = 0;
+  for (uint32_t tile = 0; tile < extent; tile += kOpTileSize) {
+    for (uint32_t chunk = 0; chunk < k; chunk += chunk_k, fragment += kRfFragmentWords) {
+      auto dst = words.data() + fragment;
+      auto payload = reinterpret_cast<unsigned char*>(dst + (has_bitmap ? kRfLanes : 0));
+      uint32_t bytes = 0;
+      for (uint32_t set = 0; set < chunk_k; ++set) {
+        for (uint32_t lane = 0; lane < kOpTileSize; ++lane) {
+          const uint32_t index = is_a ? (tile + lane) * k + chunk + set
+                                       : (chunk + set) * extent + tile + lane;
+          const auto value = matrix[index];
+          if (compressed && value == 0)
+            continue;
+          if (has_bitmap && value != 0)
+            dst[set] |= 1u << lane;
+          std::memcpy(payload + bytes, &value, sizeof(value));
+          bytes += sizeof(value);
+        }
+      }
+      if (compressed) {
+        // Leave a readable zero block when the last nonzero ends on a block boundary.
+        const uint32_t payload_regs = bytes / (kRfLanes * sizeof(uint32_t)) + 1;
+        dst[0] |= payload_regs << 16;
+      }
+    }
+  }
+  return words;
+}
+#endif
 
 int main(int argc, char *argv[]) {
   // parse command arguments
@@ -1277,6 +1320,8 @@ int main(int argc, char *argv[]) {
 
   uint64_t NC;
   RT_CHECK(vx_dev_caps(device, VX_CAPS_NUM_CORES, &NC));
+  uint64_t local_mem_size;
+  RT_CHECK(vx_dev_caps(device, VX_CAPS_LOCAL_MEM_SIZE, &local_mem_size));
 
 #ifdef TCU_DISABLE_S1
   if (sparsity != 0 && sparsity != 2) {
@@ -1293,22 +1338,27 @@ int main(int argc, char *argv[]) {
   uint32_t M = xm;
   uint32_t N = xn;
   uint32_t K = xk;
+#if defined(TCU_OP) && TCU_OP_MEM == TCU_OP_MEM_RF
+  static_assert(vt::ITYPE::bits >= 8 && sizeof(otype_t) == sizeof(uint32_t));
+  const uint32_t dxa_tile_k = rf_chunk_k(sizeof(itype_t), sparsity);
+#else
   const uint32_t input_word_ratio = sizeof(uint32_t) / sizeof(itype_t);
   const uint32_t input_tile_k = 16 * input_word_ratio;
   const uint32_t dxa_tile_k = 2 * input_tile_k;
+#endif
 
-  if ((M % 32) != 0) {
-    std::cout << "Error: M must be a multiple of 32!" << std::endl;
+  if ((M % kOpTileSize) != 0) {
+    std::cout << "Error: M must be a multiple of " << kOpTileSize << "!" << std::endl;
     return -1;
   }
 
-  if ((N % 32) != 0) {
-    std::cout << "Error: N must be a multiple of 32!" << std::endl;
+  if ((N % kOpTileSize) != 0) {
+    std::cout << "Error: N must be a multiple of " << kOpTileSize << "!" << std::endl;
     return -1;
   }
 
   if ((K % dxa_tile_k) != 0) {
-    std::cout << "Error: K must be a multiple of DXA tileK (" << dxa_tile_k << ")!" << std::endl;
+    std::cout << "Error: K must be a multiple of tileK (" << dxa_tile_k << ")!" << std::endl;
     return -1;
   }
 
@@ -1316,9 +1366,14 @@ int main(int argc, char *argv[]) {
   size_t sizeB = K * N;
   size_t sizeC = M * N;
   size_t sizeD = M * N;
-  const uint32_t total_tiles = (M / 32) * (N / 32);
+  const uint32_t total_tiles = (M / kOpTileSize) * (N / kOpTileSize);
   const uint32_t participating_cores = std::min<uint32_t>(NC, total_tiles);
-  const size_t metrics_size = 2 * participating_cores;
+#if defined(TCU_OP) && TCU_OP_MEM == TCU_OP_MEM_RF
+  const bool dense_rf = sparsity == 0;
+#else
+  const bool dense_rf = false;
+#endif
+  const size_t metrics_size = dense_rf ? 3 * total_tiles : 2 * participating_cores;
 
   std::cout << "input data type: " << vt::ITYPE::name << " (id=" << vt::ITYPE::id << ")" << std::endl;
   std::cout << "output data type: " << vt::OTYPE::name << " (id=" << vt::OTYPE::id << ")" << std::endl;
@@ -1327,11 +1382,16 @@ int main(int argc, char *argv[]) {
 #endif
   std::cout << "WMMA Core Dimension: M=" << cfg::tcM << ", N=" << cfg::tcN << ", K=" << cfg::tcK << std::endl;
   std::cout << "WMMA Tile Dimension: M=" << cfg::tileM << ", N=" << cfg::tileN << ", K=" << cfg::tileK << std::endl;
-  std::cout << "DXA A/B Tile Dimension: M=32, N=32, K=" << dxa_tile_k << std::endl;
+#if defined(TCU_OP) && TCU_OP_MEM == TCU_OP_MEM_RF
+  std::cout << "RF A/B Tile Dimension: M=" << kOpTileSize << ", N=" << kOpTileSize << ", K=" << dxa_tile_k << std::endl;
+#else
+  std::cout << "DXA A/B Tile Dimension: M=" << kOpTileSize << ", N=" << kOpTileSize << ", K=" << dxa_tile_k << std::endl;
+#endif
   std::cout << "matrix A: " << M << "x" << K << std::endl;
   std::cout << "matrix B: " << K << "x" << N << std::endl;
   std::cout << "matrix C: " << M << "x" << N << std::endl;
-  uint32_t grid_dim[2]  = {participating_cores, 1};
+  uint32_t grid_dim[2] = {dense_rf ? N / kOpTileSize : participating_cores,
+                         dense_rf ? M / kOpTileSize : 1};
   uint32_t block_dim[2] = {(uint32_t)NT, 1};
 
   // set matrix dimensions
@@ -1344,9 +1404,16 @@ int main(int argc, char *argv[]) {
 
   // allocate device memory
   std::cout << "allocate device memory" << std::endl;
-  RT_CHECK(vx_mem_alloc(device, sizeA * sizeof(itype_t), VX_MEM_READ, &A_buffer));
+#if defined(TCU_OP) && TCU_OP_MEM == TCU_OP_MEM_RF
+  const size_t a_bytes = dense_rf ? sizeA * sizeof(itype_t) : (M / kOpTileSize) * (K / dxa_tile_k) * kRfFragmentWords * sizeof(uint32_t);
+  const size_t b_bytes = dense_rf ? sizeB * sizeof(itype_t) : (N / kOpTileSize) * (K / dxa_tile_k) * kRfFragmentWords * sizeof(uint32_t);
+#else
+  const size_t a_bytes = sizeA * sizeof(itype_t);
+  const size_t b_bytes = sizeB * sizeof(itype_t);
+#endif
+  RT_CHECK(vx_mem_alloc(device, a_bytes, VX_MEM_READ, &A_buffer));
   RT_CHECK(vx_mem_address(A_buffer, &kernel_arg.A_addr));
-  RT_CHECK(vx_mem_alloc(device, sizeB * sizeof(itype_t), VX_MEM_READ, &B_buffer));
+  RT_CHECK(vx_mem_alloc(device, b_bytes, VX_MEM_READ, &B_buffer));
   RT_CHECK(vx_mem_address(B_buffer, &kernel_arg.B_addr));
   RT_CHECK(vx_mem_alloc(device, sizeC * sizeof(otype_t), VX_MEM_WRITE, &C_buffer));
   RT_CHECK(vx_mem_address(C_buffer, &kernel_arg.C_addr));
@@ -1396,6 +1463,17 @@ int main(int argc, char *argv[]) {
               << ", b_sparsity=" << b_sparsity << std::endl;
   }
 
+#if defined(TCU_OP) && TCU_OP_MEM == TCU_OP_MEM_RF
+  if (dense_rf) {
+    RT_CHECK(vx_copy_to_dev(A_buffer, h_A.data(), 0, a_bytes));
+    RT_CHECK(vx_copy_to_dev(B_buffer, h_B.data(), 0, b_bytes));
+  } else {
+    const auto a_fragment_words = pack_rf_operand(h_A, M, K, dxa_tile_k, true, sparsity == 2);
+    const auto b_fragment_words = pack_rf_operand(h_B, N, K, dxa_tile_k, false, true);
+    RT_CHECK(vx_copy_to_dev(A_buffer, a_fragment_words.data(), 0, a_bytes));
+    RT_CHECK(vx_copy_to_dev(B_buffer, b_fragment_words.data(), 0, b_bytes));
+  }
+#else
   if (sparsity >= 1) {
     uint32_t max_a_blocks = 0;
     uint32_t max_b_blocks = 0;
@@ -1413,8 +1491,8 @@ int main(int argc, char *argv[]) {
      2: Both A and B are sparse (compressed + bitmap) */ 
 
   if (sparsity == 2) {
-    std::vector<uint8_t> h_A_bitmap = build_bitmap_A_colmajor_tiled32(h_A, M, K);
-    std::cout << "A bitmap bytes: " << h_A_bitmap.size() << " (bits=" << (M * K) << ")" << std::endl;
+    std::vector<uint8_t> h_A_bitmap = build_bitmap_A_colmajor_tiled(h_A, M, K);
+    std::cout << "A bitmap bytes: " << h_A_bitmap.size() << " (bits=" << (h_A_bitmap.size() * 8) << ")" << std::endl;
     trace_bitmap("A", h_A_bitmap);
 
     std::cout << "upload A bitmap buffer" << std::endl;
@@ -1423,8 +1501,8 @@ int main(int argc, char *argv[]) {
     RT_CHECK(vx_copy_to_dev(A_bitmap_buffer, h_A_bitmap.data(), 0, h_A_bitmap.size()));
   }
   if (sparsity >= 1) {
-    std::vector<uint8_t> h_B_bitmap = build_bitmap_B_rowmajor_tiled32N(h_B, K, N);
-    std::cout << "B bitmap bytes: " << h_B_bitmap.size() << " (bits=" << (K * N) << ")" << std::endl;
+    std::vector<uint8_t> h_B_bitmap = build_bitmap_B_rowmajor_tiled(h_B, K, N);
+    std::cout << "B bitmap bytes: " << h_B_bitmap.size() << " (bits=" << (h_B_bitmap.size() * 8) << ")" << std::endl;
     trace_bitmap("B", h_B_bitmap);
 
     std::cout << "upload B bitmap buffer" << std::endl;
@@ -1456,10 +1534,10 @@ int main(int argc, char *argv[]) {
   std::cout << "Matrix C:" << std::endl;
   print_2d_output_matrix(h_C, M, N, h_C);
   if (sparsity != 2) {
-    h_A_packed = pack_A_colmajor_tiled32(h_A, M, K, 32, dxa_tile_k);
+    h_A_packed = pack_A_colmajor_tiled(h_A, M, K, kOpTileSize, dxa_tile_k);
   }
   if (sparsity == 0) {
-    h_B_packed = pack_B_rowmajor_tiled32(h_B, K, N, dxa_tile_k, 32);
+    h_B_packed = pack_B_rowmajor_tiled(h_B, K, N, dxa_tile_k, kOpTileSize);
   }
   h_C_packed = pack_C_blocked_tiled32(h_C, M, N);
 
@@ -1468,7 +1546,7 @@ int main(int argc, char *argv[]) {
   std::vector<itype_t> h_B_compressed;
 
   if (sparsity == 2) {
-    h_A_compressed = pack_A_compressed_dense_slots(h_A, M, K, 32, dxa_tile_k);
+    h_A_compressed = pack_A_compressed_dense_slots(h_A, M, K, kOpTileSize, dxa_tile_k);
 
     std::cout << "Compressed A (dense-spaced tile slots, column-major nonzeros), count="
               << h_A_compressed.size() << std::endl;
@@ -1478,7 +1556,7 @@ int main(int argc, char *argv[]) {
     printf("\n");
   }
   if (sparsity >= 1) {
-    h_B_compressed = pack_B_compressed_dense_slots(h_B, K, N, dxa_tile_k, 32);
+    h_B_compressed = pack_B_compressed_dense_slots(h_B, K, N, dxa_tile_k, kOpTileSize);
 
     std::cout << "Compressed B "
               << "(dense-spaced tile slots, row-major nonzeros), count="
@@ -1492,8 +1570,8 @@ int main(int argc, char *argv[]) {
   std::cout << "Max A tile blocks: " << kernel_arg.max_a_blocks << std::endl;
   std::cout << "Max B tile blocks: " << kernel_arg.max_b_blocks << std::endl;
   if (sparsity >= 1) {
-    const uint32_t dense_a_tile_bytes = 32 * dxa_tile_k * sizeof(itype_t);
-    const uint32_t dense_b_tile_bytes = dxa_tile_k * 32 * sizeof(itype_t);
+    const uint32_t dense_a_tile_bytes = kOpTileSize * dxa_tile_k * sizeof(itype_t);
+    const uint32_t dense_b_tile_bytes = dxa_tile_k * kOpTileSize * sizeof(itype_t);
     if (sparsity == 2) {
       std::cout << "Sparse A GMEM tile stride bytes: " << dense_a_tile_bytes << std::endl;
     }
@@ -1535,14 +1613,17 @@ int main(int argc, char *argv[]) {
     RT_CHECK(vx_copy_to_dev(C_buffer, h_C_packed.data(), 0, sizeC * sizeof(otype_t)));
   }
 
+#endif
+
   {
     std::cout << "upload metrics buffer" << std::endl;
     RT_CHECK(vx_copy_to_dev(metrics_buffer, h_metrics.data(), 0, h_metrics.size() * sizeof(uint64_t)));
   }
 
+#if !defined(TCU_OP) || TCU_OP_MEM == TCU_OP_MEM_SMEM
   {
-    constexpr uint32_t tile_M = 32;
-    constexpr uint32_t tile_N = 32;
+    constexpr uint32_t tile_M = kOpTileSize;
+    constexpr uint32_t tile_N = kOpTileSize;
     const uint32_t tile_c_elems = tile_M * tile_N;
     const uint32_t total_c_tiles = (M / tile_M) * (N / tile_N);
 
@@ -1555,8 +1636,8 @@ int main(int argc, char *argv[]) {
   }
 
   {
-    constexpr uint32_t tile_M = 32;
-    constexpr uint32_t tile_N = 32;
+    constexpr uint32_t tile_M = kOpTileSize;
+    constexpr uint32_t tile_N = kOpTileSize;
     const uint32_t tile_a_elems = tile_M * dxa_tile_k;
     const uint32_t tiles_m = M / tile_M;
     const uint32_t tiles_k = K / dxa_tile_k;
@@ -1611,7 +1692,7 @@ int main(int argc, char *argv[]) {
     if (sparsity == 2) {
       RT_CHECK(vx_dxa_program_desc_1d(
           device, kDescABitmap, kernel_arg.A_bitmap_addr,
-          (M * K) / 32,
+          (M / kOpTileSize) * K,
           dxa_tile_k,
           sizeof(uint32_t)));
     }
@@ -1619,11 +1700,13 @@ int main(int argc, char *argv[]) {
     if (sparsity >= 1) {
       RT_CHECK(vx_dxa_program_desc_1d(
           device, kDescBBitmap, kernel_arg.B_bitmap_addr,
-          (K * N) / 32,
+          (N / kOpTileSize) * K,
           dxa_tile_k,
           sizeof(uint32_t)));
     }
   }
+
+#endif
 
   std::cout << "upload program" << std::endl;
   RT_CHECK(vx_upload_kernel_file(device, kernel_file, &krnl_buffer));
@@ -1634,7 +1717,14 @@ int main(int argc, char *argv[]) {
   auto time_start = std::chrono::high_resolution_clock::now();
 
   std::cout << "start device" << std::endl;
-  RT_CHECK(vx_start_g(device, krnl_buffer, args_buffer, 2, grid_dim, block_dim, 0));
+  // Each persistent workgroup owns the core's TCU accumulator and both LMEM stages.
+#if defined(TCU_OP) && TCU_OP_MEM == TCU_OP_MEM_RF
+  // An explicit step stream owns the core until its final writeback.
+  const uint64_t reservation = STEP_SKIPPING == SW_STEPS ? local_mem_size : 0;
+  RT_CHECK(vx_start_g(device, krnl_buffer, args_buffer, 2, grid_dim, block_dim, reservation));
+#else
+  RT_CHECK(vx_start_g(device, krnl_buffer, args_buffer, 2, grid_dim, block_dim, local_mem_size));
+#endif
 
   std::cout << "wait for completion" << std::endl;
   RT_CHECK(vx_ready_wait(device, VX_MAX_TIMEOUT));
@@ -1646,16 +1736,29 @@ int main(int argc, char *argv[]) {
   std::vector<otype_t> h_D_tiled(sizeD);
   std::cout << "download destination buffer" << std::endl;
   RT_CHECK(vx_copy_from_dev(h_D_tiled.data(), D_buffer, 0, sizeD * sizeof(otype_t)));
-  auto h_D = unpack_D_tiled32_rowmajor(h_D_tiled, M, N);
+  auto h_D = dense_rf ? std::move(h_D_tiled) : unpack_D_tiled32_rowmajor(h_D_tiled, M, N);
 
   std::cout << "download metrics buffer" << std::endl;
   RT_CHECK(vx_copy_from_dev(h_metrics.data(), metrics_buffer, 0, h_metrics.size() * sizeof(uint64_t)));
 
   uint64_t kernel_cycles = 0;
   uint64_t kernel_instructions = 0;
-  for (uint32_t i = 0; i < participating_cores; ++i) {
-    kernel_cycles = std::max(kernel_cycles, h_metrics[2 * i + 0]);
-    kernel_instructions += h_metrics[2 * i + 1];
+  if (dense_rf) {
+    uint64_t first = h_metrics[0];
+    uint64_t last = h_metrics[1];
+    for (uint32_t i = 0; i < total_tiles; ++i) {
+      first = std::min(first, h_metrics[3 * i]);
+      last = std::max(last, h_metrics[3 * i + 1]);
+      kernel_instructions += h_metrics[3 * i + 2];
+    }
+    kernel_cycles = last - first;
+  } else {
+    for (uint32_t i = 0; i < participating_cores; ++i) {
+      std::cout << "Workgroup " << i << ": cycles=" << h_metrics[2 * i]
+                << ", instructions=" << h_metrics[2 * i + 1] << std::endl;
+      kernel_cycles = std::max(kernel_cycles, h_metrics[2 * i + 0]);
+      kernel_instructions += h_metrics[2 * i + 1];
+    }
   }
   std::cout << "Participating cores: " << participating_cores << std::endl;
   std::cout << "Kernel body cycles: " << kernel_cycles << std::endl;

@@ -1,0 +1,30 @@
+Testbench: sgemm_tcu
+MxNxK=32x32x128 | It=fp8
+Threads: 32, Warps: 2
+perf=2
+
+PASS
+Total kernel cycles: 51065
+Total kernel instructions: 1667
+Kernel body cycles: 18938
+Kernel body instructions: 593
+MUL active cycles: 0
+XBAR stalls: 0.00% (0 cycles)
+
+PERF2: core0: lmem: reqs=0, bank_stalls=0 (utility=0%)
+PERF2: core0: coalescer: misses=2556
+PERF2: core0: icache: reads=1227, miss=49 (hit=96%), mshr_st=0 (utility=100%)
+PERF2: core0: dcache: reqs=6084, miss_r=1929 (hit=53%), miss_w=1836 (hit=5%), bank_st=3028 (utility=67%)
+PERF2: memory: reqs=3657 (r=1695, w=1962), lat=237.1 cyc, bank_st=0 (utility=100%)
+PERF2: instrs=1667, cycles=51065, IPC=0.033
+
+MEMORY (perf=2):
+core0: lmem: reqs=0, bank_stalls=0 (utility=0%)
+core0: coalescer: misses=2556
+core0: icache: reads=1227, miss=49 (hit=96%), mshr_st=0 (utility=100%)
+core0: dcache: reqs=6084, miss_r=1929 (hit=53%), miss_w=1836 (hit=5%), bank_st=3028 (utility=67%)
+memory: reqs=3657 (r=1695, w=1962), lat=237.1 cyc, bank_st=0 (utility=100%)
+
+TCU cycles (from first TCU issue to last TCU commit): 3424
+MULs active: 0
+TCU utilization: 0.00%

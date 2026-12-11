@@ -27,6 +27,10 @@ module VX_tcu_op_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     VX_lsu_mem_if.master tcu_lsu_mem_if,
     VX_txbar_bus_if.master txbar_bus_if,
 
+    input wire sw_step_valid,
+    input wire [17:0] sw_step_cmd,
+    output wire sw_step_ready,
+
     // Outputs
     VX_result_if.master result_if
 );
@@ -81,15 +85,18 @@ module VX_tcu_op_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 // @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
 // INITIALIZATIONS & FSM
 
-    /* Memory Requests handling */
+    `STATIC_ASSERT((TCU_TC_M_OP == TILE_32_32 || TCU_TC_M_OP == TILE_16_16),
+        ("TILE_SIZE must select TILE_32_32 or TILE_16_16"))
+
+    /* Each sparse bitmap set occupies one LSU lane. */
     localparam BYTES_PER_MEM_REQUEST = LSU_WORD_SIZE * `NUM_LSU_LANES;
 `ifndef TCU_DISABLE_S1
-    localparam SETS_PER_S1_BITMAP_BLOCK = BYTES_PER_MEM_REQUEST * 8 / TCU_TC_N_OP;
+    localparam SETS_PER_S1_BITMAP_BLOCK = `NUM_LSU_LANES;
     localparam LG_SETS_PER_S1_BITMAP_BLOCK = $clog2(SETS_PER_S1_BITMAP_BLOCK);
     `STATIC_ASSERT(`IS_POW2(SETS_PER_S1_BITMAP_BLOCK), ("SETS_PER_S1_BITMAP_BLOCK must be power-of-two for shift/& indexing"))
 `endif
 
-    localparam SETS_PER_S2_BITMAP_BLOCK = BYTES_PER_MEM_REQUEST * 8 / (TCU_TC_M_OP + TCU_TC_N_OP);
+    localparam SETS_PER_S2_BITMAP_BLOCK = `NUM_LSU_LANES / 2;
     localparam LG_SETS_PER_S2_BITMAP_BLOCK = $clog2(SETS_PER_S2_BITMAP_BLOCK);
     `STATIC_ASSERT(`IS_POW2(SETS_PER_S2_BITMAP_BLOCK), ("SETS_PER_S2_BITMAP_BLOCK must be power-of-two for shift/& indexing"))
     
@@ -116,13 +123,13 @@ module VX_tcu_op_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     reg [A_BUF_SLOTS-1:0] a_active_block;
     reg [A_BUF_SLOTS-1:0] a_load_block;
     reg [A_BUF_SLOTS-1:0][`NUM_THREADS-1:0][`XLEN-1:0] A_buffered; // Holds loaded data to be processed
-    wire a_req_ready = a_tile_addr_valid && (c_blocks_requested == TCU_C_BLOCKS_IN_ACCU) && (a_blk_rq_bits != '1); // A requests start only after the ACCU is initialized with the values of C
+    wire a_req_ready = a_tile_addr_valid && (32'(c_blocks_requested) == TCU_C_BLOCKS_IN_ACCU) && (a_blk_rq_bits != '1); // A requests start only after the ACCU is initialized with the values of C
 
     reg [`XLEN-1:0] b_tile_addr;
     reg             b_tile_addr_valid;                             // Is set to false when all B blocks have been requested
     reg [`XLEN-1:0] b_req_blocks_remaining;                        // Requested to be fetched
     reg [B_BUF_SLOTS-1:0][`NUM_THREADS-1:0][`XLEN-1:0] B_buffered; // Holds loaded data to be processed
-    wire b_req_ready = b_tile_addr_valid && (c_blocks_requested == TCU_C_BLOCKS_IN_ACCU) && (b_blk_rq_bits != '1);
+    wire b_req_ready = b_tile_addr_valid && (32'(c_blocks_requested) == TCU_C_BLOCKS_IN_ACCU) && (b_blk_rq_bits != '1);
     reg [B_BUF_SLOTS-1:0] b_blk_rq_bits;
     reg [B_BUF_SLOTS-1:0] b_blk_ld_bits;
     reg [B_BUF_SLOTS-1:0] b_active_block;
@@ -138,7 +145,7 @@ module VX_tcu_op_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     reg [`XLEN-1:0] bitmap_blocks_loaded;                                    // Loaded but not processed
     reg [BITMAP_BUF_SLOTS-1:0][`NUM_THREADS-1:0][`XLEN-1:0] Bitmap_buffered; // Holds loaded data to be processed
     wire bitmap_req_ready = bitmap_addr_valid
-                         && (c_blocks_requested == TCU_C_BLOCKS_IN_ACCU)
+                         && (32'(c_blocks_requested) == TCU_C_BLOCKS_IN_ACCU)
                          && (bitmap_blk_rq_bits != '1)
                          // Do not launch the second split A/B bitmap read until
                          // the first response has established the active slot.
@@ -414,7 +421,7 @@ module VX_tcu_op_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 full_queue_stall_cycles <= full_queue_stall_cycles + 1'b1;
             end
             // TODO: Move it to WORK ASSIGNMENT? (or REQ-RSP) part of code
-            if (issue_busy) begin
+            if (last_step_in_set) begin
                 if (last_step_in_block_a) begin
                     if (~(rd_req_fire && grant_onehot == MATRIX_ID_BITS'(2))) begin
                         a_blk_rq_bits <= (a_blk_rq_bits >> 1);
@@ -521,7 +528,7 @@ module VX_tcu_op_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             if (last_step_in_execution && feop_enable) begin
                 issuing_done <= 1;
             end
-            if (~reset && issue_busy) begin
+            if (~reset && (issue_busy || last_step_in_set)) begin
                 if (last_step_in_set) begin
                     step <= '0;
                     set <= set + 1;
@@ -574,7 +581,7 @@ module VX_tcu_op_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 // @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
 // MEMORY REQUEST HANDLING
 
-    localparam MATRIX_ID_BITS = 4;
+    localparam MATRIX_ID_BITS = TCU_MEM_TAG_BITS;
     wire [MATRIX_ID_BITS-1:0] reqs;
     wire [MATRIX_ID_BITS-1:0] grant_onehot;
     wire rd_req_fire;
@@ -589,16 +596,10 @@ module VX_tcu_op_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     localparam int STEP_ELEM_CNT = TCU_FEOP_NUM_MULS;
     wire [STEP_ELEM_CNT-1:0][`XLEN-1:0] C_feop_block;
 
-    wire [LG_TCU_FEOP_M_STEPS:0] vertical_steps;
-    wire [LG_TCU_FEOP_N_STEPS:0] horizontal_steps;
-    wire [LG_TCU_FEOP_STEPS:0]   set_steps_raw;
-    wire [LG_TCU_FEOP_STEPS:0]   set_steps;
-    wire [LG_TCU_FEOP_M_STEPS:0] vertical_skips;
 
     reg [LG_TCU_FEOP_STEPS-1:0] step; // step increments from 0 -> set_steps
     reg [`XLEN-1:0] set;
     reg issuing_done;
-    wire [LG_TCU_FEOP_N_STEPS:0] horizontal_steps_safe;
     wire [LG_TCU_TC_M_OP-1:0] m;
     wire [LG_TCU_TC_N_OP-1:0] n;
     wire last_step_in_set;
@@ -757,7 +758,7 @@ module VX_tcu_op_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     assign rd_rsp_fire = tcu_lsu_mem_if.rsp_valid && tcu_lsu_mem_if.rsp_ready;
 
-    assign rsp_matrix_id = tcu_lsu_mem_if.rsp_data.tag.uuid[MATRIX_ID_BITS-1:0];
+    assign rsp_matrix_id = tcu_lsu_mem_if.rsp_data.tag.value[MATRIX_ID_BITS-1:0];
 
                                       // If this is an bitmap block, accept it if we have a free slot in Bitmap_buffered
     assign tcu_lsu_mem_if.rsp_ready = (rsp_matrix_id == MATRIX_ID_BITS'(1)) ? (bitmap_blk_ld_bits != '1) :
@@ -790,7 +791,9 @@ module VX_tcu_op_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     wire [`NUM_THREADS-1:0][`XLEN-1:0] c_rsp_data = c_rsp_fire ? tcu_lsu_mem_if.rsp_data.data : c_rsp_buffer;
     wire [C_FEOP_BLOCKS_PER_LSU-1:0][STEP_ELEM_CNT-1:0][`XLEN-1:0] c_rsp_blocks = c_rsp_data;
-    assign C_feop_block = c_tile_addr == '0 ? '0 : c_rsp_blocks[c_accum_phase_active];
+    // RF supplies every C response, including the final one after the address is cleared.
+    assign C_feop_block = (TCU_OP_MEM_MODE == TCU_OP_MEM_SMEM && c_tile_addr == '0)
+        ? '0 : c_rsp_blocks[c_accum_phase_active];
     // end
 
 // MEMORY RESPONSE HANDLING
@@ -800,24 +803,52 @@ module VX_tcu_op_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 // *************************************************************************************************************
 // FSM VARIABLES
 
-    // Step number reduction
-    // TODO: Calculate steps as (total_steps - skips)
-    assign vertical_steps   = (LG_TCU_FEOP_M_STEPS+1)'((32'(a_non_zeros) + (TCU_FEOP_BLOCK_M_SIZE - 1)) >> LG_TCU_FEOP_BLOCK_M_SIZE);
-    assign horizontal_steps = (LG_TCU_FEOP_N_STEPS+1)'((32'(b_non_zeros) + (TCU_FEOP_BLOCK_N_SIZE - 1)) >> LG_TCU_FEOP_BLOCK_N_SIZE);
-    assign set_steps_raw    = (LG_TCU_FEOP_STEPS+1)'(vertical_steps * horizontal_steps);
-    assign set_steps        = (set_steps_raw == '0) ? (LG_TCU_FEOP_STEPS+1)'(1) : set_steps_raw;
-    assign vertical_skips   = (LG_TCU_FEOP_M_STEPS+1)'(32'(a_zeros) >> LG_TCU_FEOP_BLOCK_M_SIZE);
+    wire issue_ready = busy_r && feop_enable && ~issuing_done && ~accumulate_c
+        && a_window_ready && b_window_ready && bitmap_block_ready;
+    if (TCU_STEP_MODE == SW_STEPS) begin : g_sw_steps
+        `UNUSED_VAR (step);
+        // A later K index advances the operand streams across empty sets.
+        // Bit 17 is a flush-only command for a chunk ending in empty sets.
+        wire [`XLEN-1:0] cmd_k = `XLEN'(sw_step_cmd[15:8]);
+        wire step_matches = (cmd_k == set);
+        wire advance_empty_set = sw_step_valid && issue_ready && (cmd_k > set);
+        assign m = LG_TCU_TC_M_OP'(sw_step_cmd[3:0]);
+        assign n = LG_TCU_TC_N_OP'(sw_step_cmd[7:4]);
+        assign issue_busy = sw_step_valid && issue_ready && step_matches && !sw_step_cmd[17];
+        assign sw_step_ready = issue_ready && (step_matches || (sw_step_cmd[17] && set == K - 1));
+        assign last_step_in_set = advance_empty_set || (issue_busy && sw_step_cmd[16]);
+    end else begin : g_hw_steps
+        assign issue_busy = issue_ready;
+        assign sw_step_ready = 1'b0;
+        `UNUSED_VAR({sw_step_valid, sw_step_cmd})
+        wire [LG_TCU_FEOP_M_STEPS:0] vertical_steps;
+        wire [LG_TCU_FEOP_N_STEPS:0] horizontal_steps;
+        wire [LG_TCU_FEOP_STEPS:0]   set_steps_raw;
+        wire [LG_TCU_FEOP_STEPS:0]   set_steps;
+        wire [LG_TCU_FEOP_M_STEPS:0] vertical_skips;
+        wire [LG_TCU_FEOP_N_STEPS:0] horizontal_steps_safe;
+        `UNUSED_VAR (vertical_skips);
 
-    // TODO: Fix all operations on 32'() to the smallest possible size
+        // Step number reduction
+        // TODO: Calculate steps as (total_steps - skips)
+        assign vertical_steps   = (LG_TCU_FEOP_M_STEPS+1)'((32'(a_non_zeros) + (TCU_FEOP_BLOCK_M_SIZE - 1)) >> LG_TCU_FEOP_BLOCK_M_SIZE);
+        assign horizontal_steps = (LG_TCU_FEOP_N_STEPS+1)'((32'(b_non_zeros) + (TCU_FEOP_BLOCK_N_SIZE - 1)) >> LG_TCU_FEOP_BLOCK_N_SIZE);
+        assign set_steps_raw    = (LG_TCU_FEOP_STEPS+1)'(vertical_steps * horizontal_steps);
+        assign set_steps        = (set_steps_raw == '0) ? (LG_TCU_FEOP_STEPS+1)'(1) : set_steps_raw;
+        assign vertical_skips   = (LG_TCU_FEOP_M_STEPS+1)'(32'(a_zeros) >> LG_TCU_FEOP_BLOCK_M_SIZE);
 
-    /* horizontal_steps_safe avoids division with 0 */
-    assign horizontal_steps_safe = (horizontal_steps == '0) ? (LG_TCU_FEOP_N_STEPS+1)'(1) : horizontal_steps;
-    /*  m = (step / horizontal_steps) * BLOCK_M  */
-    assign m = LG_TCU_TC_M_OP'((32'(step) / 32'(horizontal_steps_safe)) << LG_TCU_FEOP_BLOCK_M_SIZE);
-    /*  n = (step % horizontal_steps) * BLOCK_N  */
-    assign n = LG_TCU_TC_N_OP'((32'(step) % 32'(horizontal_steps_safe)) << LG_TCU_FEOP_BLOCK_N_SIZE);
+        // TODO: Fix all operations on 32'() to the smallest possible size
 
-    assign last_step_in_set       = (step == LG_TCU_FEOP_STEPS'(set_steps - (LG_TCU_FEOP_STEPS+1)'(1))) && issue_busy;
+        /* horizontal_steps_safe avoids division with 0 */
+        assign horizontal_steps_safe = (horizontal_steps == '0) ? (LG_TCU_FEOP_N_STEPS+1)'(1) : horizontal_steps;
+        /*  m = (step / horizontal_steps) * BLOCK_M  */
+        assign m = LG_TCU_TC_M_OP'((32'(step) / 32'(horizontal_steps_safe)) << LG_TCU_FEOP_BLOCK_M_SIZE);
+        /*  n = (step % horizontal_steps) * BLOCK_N  */
+        assign n = LG_TCU_TC_N_OP'((32'(step) % 32'(horizontal_steps_safe)) << LG_TCU_FEOP_BLOCK_N_SIZE);
+
+        assign last_step_in_set       = (step == LG_TCU_FEOP_STEPS'(set_steps - (LG_TCU_FEOP_STEPS+1)'(1))) && issue_busy;
+    end
+
     assign last_step_in_block_a   = last_step_in_set && last_set_in_block_a;
     assign last_step_in_block_b   = last_step_in_set && last_set_in_block_b;
     assign last_step_in_execution = last_step_in_set && (set == K - 1);
@@ -830,7 +861,6 @@ module VX_tcu_op_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     assign last_step_in_bitmap_block = last_step_in_set && (sparsity == 2'd2) && (((set + 1) & (SETS_PER_S2_BITMAP_BLOCK-1)) == 0);
 `endif
 
-    `UNUSED_VAR (vertical_skips);
 
     always @ (posedge clk) begin
         // if (~reset && last_step_in_set) begin
@@ -877,10 +907,7 @@ module VX_tcu_op_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     assign b_next_loaded = |(b_blk_ld_bits & ~b_active_block);
     assign b_window_ready = b_curr_loaded && (((b_offset + `MIN((32'(b_non_zeros)), (32'(n) + TCU_FEOP_BLOCK_N_SIZE))) <= (32'(i_ratio) << $clog2(`NUM_LSU_LANES))) || b_next_loaded);
 
-    assign issue_busy = busy_r && feop_enable && ~issuing_done && ~accumulate_c
-                      && a_window_ready
-                      && b_window_ready
-                      && bitmap_block_ready;
+
 
 // FSM VARIABLES
 // *************************************************************************************************************
@@ -905,11 +932,11 @@ module VX_tcu_op_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                                                     1'b1;
     end
 
-    assign b_bitmap_s1 = Bitmap_buffered[(set >> LG_SETS_PER_S1_BITMAP_BLOCK) & (BITMAP_BUF_SLOTS-1)][set & (SETS_PER_S1_BITMAP_BLOCK-1)];
+    assign b_bitmap_s1 = TCU_TC_N_OP'(Bitmap_buffered[(set >> LG_SETS_PER_S1_BITMAP_BLOCK) & (BITMAP_BUF_SLOTS-1)][set & (SETS_PER_S1_BITMAP_BLOCK-1)]);
 `endif
 
-    assign a_bitmap_s2 = Bitmap_buffered[(set >> LG_SETS_PER_S2_BITMAP_BLOCK) & (BITMAP_BUF_SLOTS-1)][                         set & (SETS_PER_S2_BITMAP_BLOCK-1)];
-    assign b_bitmap_s2 = Bitmap_buffered[(set >> LG_SETS_PER_S2_BITMAP_BLOCK) & (BITMAP_BUF_SLOTS-1)][(`NUM_LSU_LANES >> 1) + (set & (SETS_PER_S2_BITMAP_BLOCK-1))];
+    assign a_bitmap_s2 = TCU_TC_M_OP'(Bitmap_buffered[(set >> LG_SETS_PER_S2_BITMAP_BLOCK) & (BITMAP_BUF_SLOTS-1)][                         set & (SETS_PER_S2_BITMAP_BLOCK-1)]);
+    assign b_bitmap_s2 = TCU_TC_N_OP'(Bitmap_buffered[(set >> LG_SETS_PER_S2_BITMAP_BLOCK) & (BITMAP_BUF_SLOTS-1)][(`NUM_LSU_LANES >> 1) + (set & (SETS_PER_S2_BITMAP_BLOCK-1))]);
 
     assign a_bitmap_in = (sparsity == 2'd2) ? a_bitmap_s2 : 
                         `ifndef TCU_DISABLE_S1
@@ -923,21 +950,39 @@ module VX_tcu_op_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                         `endif 
                                               b_bitmap_s0;
 
-    VX_tcu_32_way_sorter #(
-    ) a_sorter (
-        .in_bitmap(a_bitmap_in),
-        .out_bitmap(a_bitmap_out),
-        .out_address(a_addresses),
-        .zero_pop_count(a_zeros)  // Total zeros in the 32 elements given
-    );
+    if (TCU_TC_M_OP == TILE_16_16) begin : g_sort16
+        VX_tcu_16_way_sorter #(
+        ) a_sorter (
+            .in_bitmap(a_bitmap_in),
+            .out_bitmap(a_bitmap_out),
+            .out_address(a_addresses),
+            .zero_pop_count(a_zeros)
+        );
 
-    VX_tcu_32_way_sorter #(
-    ) b_sorter (
-        .in_bitmap(b_bitmap_in),
-        .out_bitmap(b_bitmap_out),
-        .out_address(b_addresses),
-        .zero_pop_count(b_zeros)  // Total zeros in the 32 elements given
-    );
+        VX_tcu_16_way_sorter #(
+        ) b_sorter (
+            .in_bitmap(b_bitmap_in),
+            .out_bitmap(b_bitmap_out),
+            .out_address(b_addresses),
+            .zero_pop_count(b_zeros)
+        );
+    end else begin : g_sort32
+        VX_tcu_32_way_sorter #(
+        ) a_sorter (
+            .in_bitmap(a_bitmap_in),
+            .out_bitmap(a_bitmap_out),
+            .out_address(a_addresses),
+            .zero_pop_count(a_zeros)  // Total zeros in the 32 elements given
+        );
+
+        VX_tcu_32_way_sorter #(
+        ) b_sorter (
+            .in_bitmap(b_bitmap_in),
+            .out_bitmap(b_bitmap_out),
+            .out_address(b_addresses),
+            .zero_pop_count(b_zeros)  // Total zeros in the 32 elements given
+        );
+    end
 
 // BITMAP PROCESSING
 // *************************************************************************************************************
@@ -1115,12 +1160,9 @@ module VX_tcu_op_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
 // NEW^2 BEGIN: Code dealing with the ACCU addresses
 
-    assign read_block_idx =
-    {
-      d_line_to_flush_delayed[LG_TCU_FEOP_BLOCK_M_SIZE + LG_TCU_FEOP_N_STEPS +: (LG_TCU_FEOP_STEPS - LG_TCU_FEOP_N_STEPS)],
-      d_line_to_flush_delayed[LG_TCU_FEOP_N_STEPS-1:0]
-    };
-
+    assign read_block_idx = LG_TCU_FEOP_STEPS'(
+        ((32'(d_line_to_flush_delayed) >> (LG_TCU_FEOP_BLOCK_M_SIZE + LG_TCU_FEOP_N_STEPS)) << LG_TCU_FEOP_N_STEPS)
+        | (32'(d_line_to_flush_delayed) & (TCU_FEOP_N_STEPS - 1)));
 
     `UNUSED_VAR({write_addr_row, write_addr_col, write_addr_row_valid, write_addr_col_valid});
 
@@ -1191,7 +1233,7 @@ module VX_tcu_op_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 // @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
 // FLUSHING AND RESULT HANDLING
 
-    assign d_lines_ready = (issuing_done && (c_blk_idx == TCU_FEOP_STEPS)) ? (LG_TCU_TC_M_OP + LG_TCU_FEOP_N_STEPS + 1)'((TCU_TC_M_OP * TCU_FEOP_N_STEPS)) : '0;
+    assign d_lines_ready = (issuing_done && (32'(c_blk_idx) == TCU_FEOP_STEPS)) ? (LG_TCU_TC_M_OP + LG_TCU_FEOP_N_STEPS + 1)'((TCU_TC_M_OP * TCU_FEOP_N_STEPS)) : '0;
 
     // TODO: Fix condition - eg. simplify d_lines_ready (d_lines_ready == 32 && d_lines_ready != d_line_to_flush)
     // Stall flushing until all accumulator xbar queues are fully drained.
@@ -1398,12 +1440,9 @@ module VX_tcu_op_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     /*                                   ready to read         ready to write    */
     assign tcu_lsu_mem_if.req_valid    = rd_req_valid || (valid_out && feop_enable); // feop_enable here ensures that we wont accumulate the same valid_out value twice
     assign tcu_lsu_mem_if.req_data.rw  = rd_req_valid ? 1'b0 /* read */ : 1'b1; /* write */
-    /* tag shows which accu block is returned.
-       Matrix ID is stored in the upper UUID bits, block index in the remaining UUID bits.
-       Value bits are left for arbiters to overwrite. */
-    // TODO: Clean this up - remove the zeros
-    assign tcu_lsu_mem_if.req_data.tag.uuid[MATRIX_ID_BITS-1:0]  = rd_req_valid ? grant_onehot : '0;
-    assign tcu_lsu_mem_if.req_data.tag.value = '0;
+    // Response packing compares functional tags; UUIDs may be absent in release builds.
+    assign tcu_lsu_mem_if.req_data.tag.uuid = '0;
+    assign tcu_lsu_mem_if.req_data.tag.value = (LSU_TAG_WIDTH-UUID_WIDTH)'(rd_req_valid ? grant_onehot : '0);
 
     assign wr_mask = {{(`NUM_LSU_LANES - TCU_FEOP_BLOCK_N_SIZE){1'b0}}, {TCU_FEOP_BLOCK_N_SIZE{1'b1}}};
     // For bitmap reads with K<16, request identical 16-bit lane masks for A-half and B-half:

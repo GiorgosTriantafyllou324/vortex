@@ -291,13 +291,13 @@ module VX_lsu_slice import VX_gpu_pkg::*; #(
     wire [NUM_LANES-1:0][LSU_ADDR_WIDTH-1:0] lsu_mem_req_addr;
     wire [NUM_LANES-1:0][MEM_FLAGS_WIDTH-1:0] lsu_mem_req_flags;
     wire [NUM_LANES-1:0][(LSU_WORD_SIZE*8)-1:0] lsu_mem_req_data;
-    wire [LSU_TAG_WIDTH-1:0]                lsu_mem_req_tag;
+    wire [UUID_WIDTH+LSU_TAG_ID_BITS-1:0]   lsu_mem_req_tag;
     wire                                    lsu_mem_req_ready;
 
     wire                                    lsu_mem_rsp_valid;
     wire [NUM_LANES-1:0]                    lsu_mem_rsp_mask;
     wire [NUM_LANES-1:0][(LSU_WORD_SIZE*8)-1:0] lsu_mem_rsp_data;
-    wire [LSU_TAG_WIDTH-1:0]                lsu_mem_rsp_tag;
+    wire [UUID_WIDTH+LSU_TAG_ID_BITS-1:0]   lsu_mem_rsp_tag;
     wire                                    lsu_mem_rsp_ready;
 
     VX_mem_scheduler #(
@@ -369,13 +369,19 @@ module VX_lsu_slice import VX_gpu_pkg::*; #(
     assign lsu_mem_if.req_data.addr = lsu_mem_req_addr;
     assign lsu_mem_if.req_data.flags = lsu_mem_req_flags;
     assign lsu_mem_if.req_data.data = lsu_mem_req_data;
-    assign lsu_mem_if.req_data.tag = lsu_mem_req_tag;
+    assign lsu_mem_if.req_data.tag.uuid = lsu_mem_req_tag[LSU_TAG_ID_BITS +: UUID_WIDTH];
+    if (LSU_TAG_ID_BITS != 0) begin : g_mem_tag_id
+        assign lsu_mem_if.req_data.tag.value = (LSU_TAG_WIDTH-UUID_WIDTH)'(lsu_mem_req_tag[LSU_TAG_ID_BITS-1:0]);
+        assign lsu_mem_rsp_tag = {lsu_mem_if.rsp_data.tag.uuid, lsu_mem_if.rsp_data.tag.value[LSU_TAG_ID_BITS-1:0]};
+    end else begin : g_mem_tag_no_id
+        assign lsu_mem_if.req_data.tag.value = '0;
+        assign lsu_mem_rsp_tag = lsu_mem_if.rsp_data.tag.uuid;
+    end
     assign lsu_mem_req_ready = lsu_mem_if.req_ready;
 
     assign lsu_mem_rsp_valid = lsu_mem_if.rsp_valid;
     assign lsu_mem_rsp_mask = lsu_mem_if.rsp_data.mask;
     assign lsu_mem_rsp_data = lsu_mem_if.rsp_data.data;
-    assign lsu_mem_rsp_tag = lsu_mem_if.rsp_data.tag;
     assign lsu_mem_if.rsp_ready = lsu_mem_rsp_ready;
 
     lsu_header_t rsp_hdr;

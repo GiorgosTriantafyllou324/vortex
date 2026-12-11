@@ -576,16 +576,20 @@ module VX_decode import VX_gpu_pkg::*; #(
                         else if (funct3 == 3'h3) begin // MMA_OP
                             ex_type = EX_TCU;
                             op_type = INST_OP_BITS'(INST_TCU_MMA_OP);
-                            op_args.tcu.fmt_s  = '0;
-                            op_args.tcu.fmt_d  = '0;
-                        
-                            op_args.tcu.step_m = '0;
+                            op_args.tcu.fmt_s = TCU_OP_MEM_MODE == TCU_OP_MEM_RF ? rs1[3:0] : '0;
+                            op_args.tcu.fmt_d = TCU_OP_MEM_MODE == TCU_OP_MEM_RF ? rd[3:0] : '0;
+                            op_args.tcu.step_m = TCU_OP_MEM_MODE == TCU_OP_MEM_RF ? {2'b0, rs2[1:0]} : '0;
                             op_args.tcu.step_n = '0;
                             op_args.tcu.step_k = '0;
-
+                            if (TCU_OP_MEM_MODE == TCU_OP_MEM_SMEM) begin
+                                `USED_IREG (rs1);
+                                `USED_IREG (rs2);
+                            end
+                        end
+                        else if (funct3 == 3'h4 && TCU_STEP_MODE == SW_STEPS) begin
+                            ex_type = EX_TCU;
+                            op_type = INST_OP_BITS'(INST_TCU_MMA_STEP);
                             `USED_IREG (rs1);
-                            `USED_IREG (rs2);
-
                         end
                     `endif // TCU_OP
                     end

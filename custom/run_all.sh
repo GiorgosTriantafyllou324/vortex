@@ -11,6 +11,9 @@ MERGE_SPLIT_STATS_PY="${SCRIPT_DIR}/merge_split_stats.py"
 OUTPUT_DIR="${OUTPUT_DIR:-${SCRIPT_DIR}/run_all}"
 
 TESTS="${TESTS:-all}"
+export TCU_OP_MEM="${TCU_OP_MEM:-TCU_OP_MEM_SMEM}"
+export STEP_SKIPPING="${STEP_SKIPPING:-HW_STEPS}"
+export TILE_SIZE="${TILE_SIZE:-TILE_32_32}"
 CSV_FILE="${CSV_FILE:-${OUTPUT_DIR}/run_all.csv}"
 LOG_DIR="${LOG_DIR:-.}"
 RUN_GROUP="${RUN_GROUP:-all}"
@@ -25,6 +28,20 @@ CONFIGS=(
   # TEST RUN
   # "-m 32  -n 32  -k 128  -s 0 -a 0.0  -b 0.0  -T 32 -i fp8 -o fp32 -w 2 -M 2 -N 16 -Q 4 -p 2 -t sgemm_tcu_op -l run.log"
 
+  # ABLATION STUDY
+  # "-m 32 -n 32 -k 128 -s 0 -a 0.0 -b 0.0 -T 32 -i fp8 -o fp32 -w 2 -M 2 -N 16 -Q 4 -p 2 -t sgemm_tcu -L -l run_i_1.log"
+  # "-m 32 -n 32 -k 128 -s 0 -a 0.0 -b 0.0 -T 32 -i fp8 -o fp32 -w 2 -M 2 -N 16 -Q 4 -p 2 -t sgemm_tcu_op -z TILE_16_16 -E TCU_OP_MEM_RF -l run_i_2.log"
+  # "-m 32 -n 32 -k 128 -s 0 -a 0.0 -b 0.0 -T 32 -i fp8 -o fp32 -w 2 -M 2 -N 16 -Q 4 -p 2 -t sgemm_tcu_op -z TILE_16_16 -E TCU_OP_MEM_SMEM -l run_i_3.log"
+  # "-m 32 -n 32 -k 128 -s 0 -a 0.0 -b 0.0 -T 32 -i fp8 -o fp32 -w 2 -M 2 -N 16 -Q 4 -p 2 -t sgemm_tcu_op -z TILE_32_32 -E TCU_OP_MEM_SMEM -l run_i_4.log"
+  # "-m 32 -n 32 -k 128 -s 0 -a 0.0 -b 0.0 -T 32 -i fp8 -o fp32 -w 2 -M 2 -N 16 -Q 4 -p 2 -t sgemm_tcu_op -z TILE_16_16 -E TCU_OP_MEM_RF -S SW_STEPS -l run_i_5.log"
+
+  "-m 32 -n 32 -k 128 -s 2 -a 0.5 -b 0.5 -T 32 -i fp8 -o fp32 -w 2 -M 2 -N 16 -Q 4 -p 2 -t sgemm_tcu -L -l run_i_6.log"
+  "-m 32 -n 32 -k 128 -s 2 -a 0.5 -b 0.5 -T 32 -i fp8 -o fp32 -w 2 -M 2 -N 16 -Q 4 -p 2 -t sgemm_tcu_op -z TILE_16_16 -E TCU_OP_MEM_RF -l run_i_7.log"
+  "-m 32 -n 32 -k 128 -s 2 -a 0.5 -b 0.5 -T 32 -i fp8 -o fp32 -w 2 -M 2 -N 16 -Q 4 -p 2 -t sgemm_tcu_op -z TILE_16_16 -E TCU_OP_MEM_SMEM -l run_i_8.log"
+  "-m 32 -n 32 -k 128 -s 2 -a 0.5 -b 0.5 -T 32 -i fp8 -o fp32 -w 2 -M 2 -N 16 -Q 4 -p 2 -t sgemm_tcu_op -z TILE_32_32 -E TCU_OP_MEM_SMEM -l run_i_9.log"
+  "-m 32 -n 32 -k 128 -s 2 -a 0.5 -b 0.5 -T 32 -i fp8 -o fp32 -w 2 -M 2 -N 16 -Q 4 -p 2 -t sgemm_tcu_op -z TILE_16_16 -E TCU_OP_MEM_RF -S SW_STEPS -l run_i_10.log"
+
+  
   # MUL sweetspot evaluation
   # "-m 128 -n 128 -k 512 -s 0 -a 0.0 -b 0.0 -T 32 -i fp8 -o fp32 -w 2 -M 2 -N 8  -u 16 -Q 4 -p 2 -t sgemm_tcu_op -l run_m_1.log"
   # "-m 128 -n 128 -k 512 -s 2 -a 0.5 -b 0.5 -T 32 -i fp8 -o fp32 -w 2 -M 2 -N 8  -u 16 -Q 4 -p 2 -t sgemm_tcu_op -l run_m_2.log"
@@ -34,7 +51,7 @@ CONFIGS=(
   # "-m 128 -n 128 -k 512 -s 2 -a 0.5 -b 0.5 -T 32 -i fp8 -o fp32 -w 2 -M 2 -N 16 -u 32 -Q 4 -p 2 -t sgemm_tcu_op -l run_m_5.log"
   # "-m 128 -n 128 -k 512 -s 2 -a 0.9 -b 0.9 -T 32 -i fp8 -o fp32 -w 2 -M 2 -N 16 -u 32 -Q 4 -p 2 -t sgemm_tcu_op -l run_m_6.log"
 
-  "-m 128 -n 128 -k 512 -s 0 -a 0.0 -b 0.0 -T 32 -i fp8 -o fp32 -w 2 -M 2 -N 4 -u 8 -Q 4 -p 2 -t sgemm_tcu_op -l run_m_7.log"
+  # "-m 128 -n 128 -k 512 -s 0 -a 0.0 -b 0.0 -T 32 -i fp8 -o fp32 -w 2 -M 2 -N 4 -u 8 -Q 4 -p 2 -t sgemm_tcu_op -l run_m_7_2.log"  
   # "-m 128 -n 128 -k 512 -s 2 -a 0.5 -b 0.5 -T 32 -i fp8 -o fp32 -w 2 -M 2 -N 4 -u 8 -Q 4 -p 2 -t sgemm_tcu_op -l run_m_8.log"
   # "-m 128 -n 128 -k 512 -s 2 -a 0.9 -b 0.9 -T 32 -i fp8 -o fp32 -w 2 -M 2 -N 4 -u 8 -Q 4 -p 2 -t sgemm_tcu_op -l run_m_9.log"
 
@@ -281,6 +298,8 @@ Usage: ./custom/run_all.sh
 Runs custom/run.sh over a predefined configuration sweep.
 
 Environment overrides:
+  TCU_OP_MEM     OP data path (default: TCU_OP_MEM_SMEM, alternative: TCU_OP_MEM_RF)
+  TILE_SIZE      OP tile geometry (default: TILE_32_32, alternative: TILE_16_16)
   TESTS          Default test list passed to run.sh -t when a config omits -t (default: all)
   OUTPUT_DIR     Results directory (default: custom/run_all)
   CSV_FILE       Manifest CSV path (default: custom/run_all/run_all.csv)
@@ -292,6 +311,10 @@ Environment overrides:
   MAKE_LOCK_FILE Shared lock file used to serialize build make steps (default: build/run_all.make.lock)
 
 Config options:
+  -z <value>     Override TILE_SIZE for this run
+  -S <value>     Override STEP_SKIPPING for this run
+  -E <value>     Override TCU_OP_MEM for this run
+  -L             Use the exact -l filename for a single test
   -d <value>     blackbox --debug level passed through to run.sh (default: run.sh default)
 
 Generated logs and stats:
@@ -601,6 +624,7 @@ load_config() {
   queue_depth=""
   config_tests="${TESTS}"
   log_file=""
+  exact_log=0
   config_args=()
 
   while [[ $# -gt 0 ]]; do
@@ -617,11 +641,12 @@ load_config() {
       -w) warps="$2"; config_args+=("$1" "$2"); shift 2 ;;
       -M) block_m="$2"; config_args+=("$1" "$2"); shift 2 ;;
       -N) block_n="$2"; config_args+=("$1" "$2"); shift 2 ;;
-      -u) config_args+=("$1" "$2"); shift 2 ;;
+      -z|-E|-S|-u) config_args+=("$1" "$2"); shift 2 ;;
       -Q) queue_depth="$2"; config_args+=("$1" "$2"); shift 2 ;;
       -p) config_args+=("$1" "$2"); shift 2 ;;
       -d) config_args+=("$1" "$2"); shift 2 ;;
       -t) config_tests="$2"; config_args+=("$1" "$2"); shift 2 ;;
+      -L) exact_log=1; config_args+=("$1"); shift ;;
       -l) log_file="$(normalize_log_path "$2")"; config_args+=("$1" "${log_file}"); shift 2 ;;
       *)
         echo "Unsupported config option: $1" >&2
@@ -631,6 +656,18 @@ load_config() {
   done
 
   validate_tests "${config_tests}"
+  if (( exact_log )); then
+    local test count=0
+    for test in sgemm_tcu_op sgemm_tcu sgemm_tcu_sp; do
+      if test_enabled "${config_tests}" "${test}"; then
+        count=$((count + 1))
+      fi
+    done
+    if (( count != 1 )); then
+      echo "-L requires exactly one test." >&2
+      exit 1
+    fi
+  fi
 }
 
 set_config_arg() {
@@ -810,14 +847,19 @@ run_config() {
   print_run_banner "${run_label}" "${log_file}" "START"
   echo "${run_label}: tests=${config_tests} writing=${log_file} m=${m} n=${n} k=${k} sparsity=${sparsity} a=${a_sparsity} b=${b_sparsity} threads=${num_threads} queue=${queue_depth}"
 
+  local ip_log="${log_file}" ip_sp_log="${log_file}"
+  if (( ! exact_log )); then
+    ip_log="$(make_suffixed_log "${log_file}" "_ip")"
+    ip_sp_log="$(make_suffixed_log "${log_file}" "_ip_sp")"
+  fi
   if test_enabled "${config_tests}" "sgemm_tcu_op"; then
     remove_log_outputs "${log_file}"
   fi
   if test_enabled "${config_tests}" "sgemm_tcu"; then
-    remove_log_outputs "$(make_suffixed_log "${log_file}" "_ip")"
+    remove_log_outputs "${ip_log}"
   fi
   if test_enabled "${config_tests}" "sgemm_tcu_sp"; then
-    remove_log_outputs "$(make_suffixed_log "${log_file}" "_ip_sp")"
+    remove_log_outputs "${ip_sp_log}"
   fi
 
   run_started_at="$(date +%s)"
@@ -843,12 +885,12 @@ run_config() {
     append_csv_row "${log_file}" "sgemm_tcu_op" "$(status_for_log "${log_file}" "${run_status}" "${run_started_at}")" "${logical_run_index}" "${m}" "${n}" "${k}" "${sparsity}" "${a_sparsity}" "${b_sparsity}" "${num_threads}" "${itype}" "${otype}" "${warps}" "${block_m}" "${block_n}" "${queue_depth}"
   fi
   if test_enabled "${config_tests}" "sgemm_tcu"; then
-    test_log_file="$(make_suffixed_log "${log_file}" "_ip")"
+    test_log_file="${ip_log}"
     run_plot_for_log "${test_log_file}" || status=$?
     append_csv_row "${test_log_file}" "sgemm_tcu" "$(status_for_log "${test_log_file}" "${run_status}" "${run_started_at}")" "${logical_run_index}" "${m}" "${n}" "${k}" "${sparsity}" "${a_sparsity}" "${b_sparsity}" "${num_threads}" "${itype}" "${otype}" "${warps}" "${block_m}" "${block_n}" "${queue_depth}"
   fi
   if test_enabled "${config_tests}" "sgemm_tcu_sp"; then
-    test_log_file="$(make_suffixed_log "${log_file}" "_ip_sp")"
+    test_log_file="${ip_sp_log}"
     run_plot_for_log "${test_log_file}" || status=$?
     append_csv_row "${test_log_file}" "sgemm_tcu_sp" "$(status_for_log "${test_log_file}" "${run_status}" "${run_started_at}")" "${logical_run_index}" "${m}" "${n}" "${k}" "${sparsity}" "${a_sparsity}" "${b_sparsity}" "${num_threads}" "${itype}" "${otype}" "${warps}" "${block_m}" "${block_n}" "${queue_depth}"
   fi

@@ -1,0 +1,10 @@
+run,file,sparsity,mul_count,status,kernel_body_cycles,normalized_cycles
+1,run_m_1.stat,Dense,16,PASS,542194,0.47171136026114063
+2,run_m_2.stat,50%,16,PASS,282177,0.5284549952618706
+3,run_m_3.stat,90%,16,PASS,65833,0.7324869820641773
+4,run_m_4.stat,Dense,32,PASS,275021,0.23926957880459607
+5,run_m_5.stat,50%,32,PASS,138282,0.2589715450047381
+6,run_m_6.stat,90%,32,PASS,54371,0.6049557167653211
+7,run_m_7.stat,Dense,8,PASS,1149419,1.0
+8,run_m_8.stat,50%,8,PASS,533966,1.0
+9,run_m_9.stat,90%,8,PASS,89876,1.0

@@ -146,6 +146,7 @@ Re-run configure and build after changing baseline configuration files.
 
 ## General Notes
 
+- Functional memory-response identifiers belong in `tag.value`, not `tag.uuid`: UUIDs shrink in release builds and are excluded from response-packing comparisons.
 - Keep changes minimal, targeted, and reversible.
 - Fix root causes; avoid workaround-only patches.
 - Add only concise, straightforward comments at the start of code sections (unless complex logic/targeted optimizations warrant more).
